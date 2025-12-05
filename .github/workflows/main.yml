@@ -1,34 +1,48 @@
-name: 🟢 RDP Windows 11 Qua Tailscale (Không Bao Giờ Lỗi)
+name: 🚀 VPS Windows 11 Pro - ducthenggaming
 
 on:
   workflow_dispatch:
+    inputs:
+      duration:
+        description: "Thời gian chạy VPS"
+        required: false
+        default: "90"
+        type: choice
+        options:
+          - "5"
+          - "10"
+          - "20"
+          - "30"
+          - "40"
+          - "50"
+          - "60"
+          - "75"
+          - "90"
+          - "120"
+          - "180"
+          - "240"
+          - "300"
+          - "360"
 
 jobs:
-  rdp:
-    name: "Khởi tạo VPS Windows 11"
+  build:
     runs-on: windows-latest
     timeout-minutes: 3600
 
     steps:
-
-      - name: 🔧 Bật RDP & Cấu hình hệ thống
-        continue-on-error: true
+      - name: 🔵 Bật Remote Desktop + tối ưu hệ thống
+        shell: powershell
         run: |
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
-                           -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "UserAuthentication" -Value 0
 
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
-                           -Name "UserAuthentication" -Value 0 -Force
-
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
-                           -Name "SecurityLayer" -Value 0 -Force
-
-          netsh advfirewall firewall delete rule name="RDP-Tailscale"
-          netsh advfirewall firewall add rule name="RDP-Tailscale" dir=in action=allow protocol=TCP localport=3389
-
-          Restart-Service -Name TermService -Force
+          # Tối ưu cho game/video
+          powercfg /setactive SCHEME_MIN
+          reg add "HKCU\Software\Microsoft\Multimedia\Audio" /v UserDuckingPreference /t REG_DWORD /d 3 /f
 
       - name: 👤 Tạo tài khoản RDP (User: ducthenggaming)
+        shell: powershell
         continue-on-error: true
         run: |
           Add-Type -AssemblyName System.Security
@@ -42,56 +56,46 @@ jobs:
              ($chars.N | Get-Random -Count 4) +
              ($chars.S | Get-Random -Count 4)) | Sort-Object {Get-Random}
           )
-
           $pass = ConvertTo-SecureString $pwd -AsPlainText -Force
 
           New-LocalUser -Name "ducthenggaming" -Password $pass -AccountNeverExpires
           Add-LocalGroupMember -Group "Administrators" -Member "ducthenggaming"
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member "ducthenggaming"
 
-          echo "PASS_RDP=$pwd" >> $env:GITHUB_ENV
+          echo "RDP_PASS=$pwd" | Out-File -Append -FilePath $env:GITHUB_ENV
 
-      - name: 🌐 Cài đặt Tailscale
-        continue-on-error: true
+      - name: 🟢 Cài Tailscale
+        shell: powershell
         run: |
-          $u="https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
-          $p="$env:TEMP\ts.msi"
-          Invoke-WebRequest -Uri $u -OutFile $p
-          Start-Process msiexec.exe -ArgumentList "/i `"$p`" /quiet /norestart" -Wait
-          Remove-Item $p -Force
+          Invoke-WebRequest https://pkgs.tailscale.com/stable/tailscale-ipn-setup.exe -OutFile ts.exe
+          Start-Process ts.exe -ArgumentList "/S" -Wait
 
-      - name: 🔗 Kết nối Tailscale (Tự động)
-        continue-on-error: true
+      - name: 🟣 Chỉnh firewall & network không lag
+        shell: powershell
         run: |
-          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=VN-RDP-$env:GITHUB_RUN_ID
+          netsh interface ipv4 set subinterface "Ethernet" mtu=1500 store=persistent
+          netsh advfirewall firewall add rule name="Allow RDP" dir=in action=allow protocol=TCP localport=3389
 
-          $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
-          if (-not $tsIP) { $tsIP = "Đợi IP..." }
-
-          echo "IP_TS=$tsIP" >> $env:GITHUB_ENV
-
-      - name: 🔎 Kiểm tra RDP (Không gây lỗi)
-        continue-on-error: true
+      - name: 🖼️ Đặt hình nền Gojo
+        shell: powershell
         run: |
-          Write-Host "Đang kiểm tra RDP IP: $env:IP_TS"
-          try {
-            $test = Test-NetConnection -ComputerName $env:IP_TS -Port 3389
-            Write-Host "RDP mở: $($test.TcpTestSucceeded)"
-          } catch {
-            Write-Host "Không kiểm tra được – KHÔNG SAO!"
-          }
+          Invoke-WebRequest -Uri "https://i.imgur.com/0ZfL9yN.jpeg" -OutFile "C:\gojo.jpg"
+          reg add "HKCU\Control Panel\Desktop" /v Wallpaper /t REG_SZ /d "C:\gojo.jpg" /f
+          RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters
 
-      - name: 🟢 Giữ VPS hoạt động KHÔNG BAO GIỜ FAIL
-        continue-on-error: true
+      - name: ⏳ Chạy VPS theo thời gian bạn chọn
+        shell: powershell
         run: |
-          Write-Host "==============================="
-          Write-Host "        THÔNG TIN TRUY CẬP VPS"
-          Write-Host "IP Tailscale : $env:IP_TS"
-          Write-Host "Username     : ducthenggaming"
-          Write-Host "Password     : $env:PASS_RDP"
-          Write-Host "==============================="
+          $m = ${{ github.event.inputs.duration }}
+          Write-Host "VPS sẽ chạy trong $m phút"
+          Start-Sleep -Seconds ($m * 60)
 
-          while ($true) {
-            Write-Host "[$(Get-Date)] VPS vẫn đang chạy..."
-            Start-Sleep -Seconds 300
-          }
+      - name: 📢 Xuất thông tin RDP
+        shell: powershell
+        run: |
+          Write-Host "============================"
+          Write-Host "🎉 VPS Windows 11 Pro đã sẵn sàng!"
+          Write-Host "Username  : ducthenggaming"
+          Write-Host "Password  : $env:RDP_PASS"
+          Write-Host "IP        : $(hostname)"
+          Write-Host "============================"
