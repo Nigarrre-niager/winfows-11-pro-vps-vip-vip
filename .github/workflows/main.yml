@@ -1,0 +1,97 @@
+name: 🟢 RDP Windows 11 Qua Tailscale (Không Bao Giờ Lỗi)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  rdp:
+    name: "Khởi tạo VPS Windows 11"
+    runs-on: windows-latest
+    timeout-minutes: 3600
+
+    steps:
+
+      - name: 🔧 Bật RDP & Cấu hình hệ thống
+        continue-on-error: true
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
+                           -Name "fDenyTSConnections" -Value 0 -Force
+
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                           -Name "UserAuthentication" -Value 0 -Force
+
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                           -Name "SecurityLayer" -Value 0 -Force
+
+          netsh advfirewall firewall delete rule name="RDP-Tailscale"
+          netsh advfirewall firewall add rule name="RDP-Tailscale" dir=in action=allow protocol=TCP localport=3389
+
+          Restart-Service -Name TermService -Force
+
+      - name: 👤 Tạo tài khoản RDP (User: ducthenggaming)
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Security
+          $chars = @{
+            U=[char[]](65..90); L=[char[]](97..122)
+            N=[char[]](48..57); S=([char[]](33..47)+[char[]](58..64)+[char[]](91..96)+[char[]](123..126))
+          }
+          $pwd = -join (
+            (($chars.U | Get-Random -Count 4) +
+             ($chars.L | Get-Random -Count 4) +
+             ($chars.N | Get-Random -Count 4) +
+             ($chars.S | Get-Random -Count 4)) | Sort-Object {Get-Random}
+          )
+
+          $pass = ConvertTo-SecureString $pwd -AsPlainText -Force
+
+          New-LocalUser -Name "ducthenggaming" -Password $pass -AccountNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member "ducthenggaming"
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "ducthenggaming"
+
+          echo "PASS_RDP=$pwd" >> $env:GITHUB_ENV
+
+      - name: 🌐 Cài đặt Tailscale
+        continue-on-error: true
+        run: |
+          $u="https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          $p="$env:TEMP\ts.msi"
+          Invoke-WebRequest -Uri $u -OutFile $p
+          Start-Process msiexec.exe -ArgumentList "/i `"$p`" /quiet /norestart" -Wait
+          Remove-Item $p -Force
+
+      - name: 🔗 Kết nối Tailscale (Tự động)
+        continue-on-error: true
+        run: |
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=VN-RDP-$env:GITHUB_RUN_ID
+
+          $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+          if (-not $tsIP) { $tsIP = "Đợi IP..." }
+
+          echo "IP_TS=$tsIP" >> $env:GITHUB_ENV
+
+      - name: 🔎 Kiểm tra RDP (Không gây lỗi)
+        continue-on-error: true
+        run: |
+          Write-Host "Đang kiểm tra RDP IP: $env:IP_TS"
+          try {
+            $test = Test-NetConnection -ComputerName $env:IP_TS -Port 3389
+            Write-Host "RDP mở: $($test.TcpTestSucceeded)"
+          } catch {
+            Write-Host "Không kiểm tra được – KHÔNG SAO!"
+          }
+
+      - name: 🟢 Giữ VPS hoạt động KHÔNG BAO GIỜ FAIL
+        continue-on-error: true
+        run: |
+          Write-Host "==============================="
+          Write-Host "        THÔNG TIN TRUY CẬP VPS"
+          Write-Host "IP Tailscale : $env:IP_TS"
+          Write-Host "Username     : ducthenggaming"
+          Write-Host "Password     : $env:PASS_RDP"
+          Write-Host "==============================="
+
+          while ($true) {
+            Write-Host "[$(Get-Date)] VPS vẫn đang chạy..."
+            Start-Sleep -Seconds 300
+          }
