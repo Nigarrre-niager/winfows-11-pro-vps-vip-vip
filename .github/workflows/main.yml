@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       duration:
-        description: "Thời gian chạy VPS"
+        description: "Thời gian chạy VPS (phút)"
         required: false
         default: "90"
         type: choice
@@ -30,18 +30,20 @@ jobs:
     timeout-minutes: 3600
 
     steps:
-      - name: 🔵 Bật Remote Desktop + tối ưu hệ thống
+      - name: 🔵 Bật Remote Desktop
         shell: powershell
         run: |
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "UserAuthentication" -Value 0
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 0
 
-          # Tối ưu cho game/video
+      - name: 🧩 Tối ưu Windows 11 (Fix lag)
+        shell: powershell
+        run: |
           powercfg /setactive SCHEME_MIN
           reg add "HKCU\Software\Microsoft\Multimedia\Audio" /v UserDuckingPreference /t REG_DWORD /d 3 /f
 
-      - name: 👤 Tạo tài khoản RDP (User: ducthenggaming)
+      - name: 👤 Tạo tài khoản RDP: ducthenggaming
         shell: powershell
         continue-on-error: true
         run: |
@@ -57,45 +59,43 @@ jobs:
              ($chars.S | Get-Random -Count 4)) | Sort-Object {Get-Random}
           )
           $pass = ConvertTo-SecureString $pwd -AsPlainText -Force
-
           New-LocalUser -Name "ducthenggaming" -Password $pass -AccountNeverExpires
           Add-LocalGroupMember -Group "Administrators" -Member "ducthenggaming"
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member "ducthenggaming"
-
-          echo "RDP_PASS=$pwd" | Out-File -Append -FilePath $env:GITHUB_ENV
+          echo "PASS_RDP=$pwd" | Out-File -Append -FilePath $env:GITHUB_ENV
 
       - name: 🟢 Cài Tailscale
         shell: powershell
         run: |
-          Invoke-WebRequest https://pkgs.tailscale.com/stable/tailscale-ipn-setup.exe -OutFile ts.exe
-          Start-Process ts.exe -ArgumentList "/S" -Wait
+          Invoke-WebRequest "https://pkgs.tailscale.com/stable/tailscale-ipn-setup.exe" -OutFile "ts.exe"
+          Start-Process "ts.exe" "/S" -Wait
 
-      - name: 🟣 Chỉnh firewall & network không lag
+      - name: 🔥 Fix mạng yếu + optimize
         shell: powershell
         run: |
           netsh interface ipv4 set subinterface "Ethernet" mtu=1500 store=persistent
-          netsh advfirewall firewall add rule name="Allow RDP" dir=in action=allow protocol=TCP localport=3389
+          netsh advfirewall firewall add rule name="AllowRDP" dir=in action=allow protocol=TCP localport=3389
 
       - name: 🖼️ Đặt hình nền Gojo
         shell: powershell
         run: |
-          Invoke-WebRequest -Uri "https://i.imgur.com/0ZfL9yN.jpeg" -OutFile "C:\gojo.jpg"
+          Invoke-WebRequest "https://i.imgur.com/0ZfL9yN.jpeg" -OutFile "C:\gojo.jpg"
           reg add "HKCU\Control Panel\Desktop" /v Wallpaper /t REG_SZ /d "C:\gojo.jpg" /f
           RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters
 
-      - name: ⏳ Chạy VPS theo thời gian bạn chọn
+      - name: ⏳ Chạy VPS theo thời gian đã chọn
         shell: powershell
         run: |
-          $m = ${{ github.event.inputs.duration }}
-          Write-Host "VPS sẽ chạy trong $m phút"
-          Start-Sleep -Seconds ($m * 60)
+          $time = ${{ github.event.inputs.duration }}
+          Write-Host "⏳ Running VPS for $time minutes..."
+          Start-Sleep -Seconds ($time * 60)
 
-      - name: 📢 Xuất thông tin RDP
+      - name: 📢 Xuất thông tin VPS
         shell: powershell
         run: |
-          Write-Host "============================"
+          Write-Host "====================================="
           Write-Host "🎉 VPS Windows 11 Pro đã sẵn sàng!"
-          Write-Host "Username  : ducthenggaming"
-          Write-Host "Password  : $env:RDP_PASS"
-          Write-Host "IP        : $(hostname)"
-          Write-Host "============================"
+          Write-Host "Username : ducthenggaming"
+          Write-Host "Password : $env:PASS_RDP"
+          Write-Host "IP       : $(hostname)"
+          Write-Host "====================================="
