@@ -1,101 +1,166 @@
-name: 🚀 VPS Windows 11 Pro - ducthenggaming
+name: RDP
 
 on:
   workflow_dispatch:
     inputs:
-      duration:
-        description: "Thời gian chạy VPS (phút)"
-        required: false
-        default: "90"
+      runtime_minutes:
+        description: 'Thời gian duy trì RDP (phút): 10, 20, 30, 40, 50, 60, 70, 80, 90, 360 (tối đa 6 tiếng)'
+        required: true
+        default: '360'
         type: choice
         options:
-          - "5"
-          - "10"
-          - "20"
-          - "30"
-          - "40"
-          - "50"
-          - "60"
-          - "75"
-          - "90"
-          - "120"
-          - "180"
-          - "240"
-          - "300"
-          - "360"
+          - '10'
+          - '20'
+          - '30'
+          - '40'
+          - '50'
+          - '60'
+          - '70'
+          - '80'
+          - '90'
+          - '360'
 
 jobs:
-  build:
+  secure-rdp:
     runs-on: windows-latest
-    timeout-minutes: 3600
+    timeout-minutes: ${{ inputs.runtime_minutes || 360 }}
 
     steps:
-      - name: 🔵 Bật Remote Desktop
-        shell: powershell
+      - name: Cấu hình cài đặt RDP cơ bản
         run: |
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
-          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 0
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
+                             -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "UserAuthentication" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "SecurityLayer" -Value 0 -Force
 
-      - name: 🧩 Tối ưu Windows 11 (Fix lag)
-        shell: powershell
+          netsh advfirewall firewall delete rule name="RDP-Tailscale"
+          netsh advfirewall firewall add rule name="RDP-Tailscale" `
+            dir=in action=allow protocol=TCP localport=3389
+
+          Restart-Service -Name TermService -Force
+
+      - name: Tải và đặt hình nền từ ảnh cung cấp
         run: |
-          powercfg /setactive SCHEME_MIN
-          reg add "HKCU\Software\Microsoft\Multimedia\Audio" /v UserDuckingPreference /t REG_DWORD /d 3 /f
+          $wallpaperUrl = "https://files.catbox.moe/0zq2jp.jpg"
+          $wallpaperPath = "$env:TEMP\custom_wallpaper.jpg"
+          
+          Invoke-WebRequest -Uri $wallpaperUrl -OutFile $wallpaperPath
+          
+          $code = @'
+          using System.Runtime.InteropServices;
+          public class Wallpaper {
+              public const int SetDesktopWallpaper = 20;
+              public const int UpdateIniFile = 0x01;
+              public const int SendWinIniChange = 0x02;
+              [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+              private static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+              public static void Set(string path) {
+                  SystemParametersInfo(SetDesktopWallpaper, 0, path, UpdateIniFile | SendWinIniChange);
+              }
+          }
+'@
+          Add-Type -TypeDefinition $code
+          [Wallpaper]::Set($wallpaperPath)
+          
+          Write-Host "Đã đặt hình nền thành công!"
 
-      - name: 👤 Tạo tài khoản RDP: ducthenggaming
-        shell: powershell
-        continue-on-error: true
+      - name: Tạo và cấu hình tài khoản premium ducthenggpt
         run: |
           Add-Type -AssemblyName System.Security
-          $chars = @{
-            U=[char[]](65..90); L=[char[]](97..122)
-            N=[char[]](48..57); S=([char[]](33..47)+[char[]](58..64)+[char[]](91..96)+[char[]](123..126))
+          $charSet = @{
+              Upper   = [char[]](65..90)
+              Lower   = [char[]](97..122)
+              Number  = [char[]](48..57)
+              Special = ([char[]](33..47) + [char[]](58..64) + [char[]](91..96) + [char[]](123..126))
           }
-          $pwd = -join (
-            (($chars.U | Get-Random -Count 4) +
-             ($chars.L | Get-Random -Count 4) +
-             ($chars.N | Get-Random -Count 4) +
-             ($chars.S | Get-Random -Count 4)) | Sort-Object {Get-Random}
-          )
-          $pass = ConvertTo-SecureString $pwd -AsPlainText -Force
-          New-LocalUser -Name "ducthenggaming" -Password $pass -AccountNeverExpires
-          Add-LocalGroupMember -Group "Administrators" -Member "ducthenggaming"
-          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "ducthenggaming"
-          echo "PASS_RDP=$pwd" | Out-File -Append -FilePath $env:GITHUB_ENV
+          $rawPassword = @()
+          $rawPassword += $charSet.Upper | Get-Random -Count 4
+          $rawPassword += $charSet.Lower | Get-Random -Count 4
+          $rawPassword += $charSet.Number | Get-Random -Count 4
+          $rawPassword += $charSet.Special | Get-Random -Count 4
+          $password = -join ($rawPassword | Sort-Object { Get-Random })
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
 
-      - name: 🟢 Cài Tailscale
-        shell: powershell
-        run: |
-          Invoke-WebRequest "https://pkgs.tailscale.com/stable/tailscale-ipn-setup.exe" -OutFile "ts.exe"
-          Start-Process "ts.exe" "/S" -Wait
+          New-LocalUser -Name "ducthenggpt" -Password $securePass -AccountNeverExpires -PasswordNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member "ducthenggpt"
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "ducthenggpt"
+          
+          echo "RDP_CREDS=Tên người dùng: ducthenggpt | Mật khẩu: $password" >> $env:GITHUB_ENV
+          
+          if (-not (Get-LocalUser -Name "ducthenggpt")) {
+              Write-Error "Tạo tài khoản thất bại"
+              exit 1
+          }
 
-      - name: 🔥 Fix mạng yếu + optimize
-        shell: powershell
+      - name: Cài đặt Tailscale
         run: |
-          netsh interface ipv4 set subinterface "Ethernet" mtu=1500 store=persistent
-          netsh advfirewall firewall add rule name="AllowRDP" dir=in action=allow protocol=TCP localport=3389
+          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          $installerPath = "$env:TEMP\tailscale.msi"
+          
+          Invoke-WebRequest -Uri $tsUrl -OutFile $installerPath
+          Start-Process msiexec.exe -ArgumentList "/i", "`"$installerPath`"", "/quiet", "/norestart" -Wait
+          Remove-Item $installerPath -Force
 
-      - name: 🖼️ Đặt hình nền Gojo
-        shell: powershell
+      - name: Kết nối Tailscale
         run: |
-          Invoke-WebRequest "https://i.imgur.com/0ZfL9yN.jpeg" -OutFile "C:\gojo.jpg"
-          reg add "HKCU\Control Panel\Desktop" /v Wallpaper /t REG_SZ /d "C:\gojo.jpg" /f
-          RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters
+          & "\( env:ProgramFiles\Tailscale\tailscale.exe" up --authkey= \){{ secrets.TAILSCALE_AUTH_KEY }} --hostname=gh-runner-$env:GITHUB_RUN_ID
+          
+          $tsIP = $null
+          $retries = 0
+          while (-not $tsIP -and $retries -lt 10) {
+              $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+              Start-Sleep -Seconds 5
+              $retries++
+          }
+          
+          if (-not $tsIP) {
+              Write-Error "Không nhận được IP Tailscale. Thoát."
+              exit 1
+          }
+          echo "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
+      
+      - name: Kiểm tra khả năng truy cập RDP
+        run: |
+          Write-Host "IP Tailscale: $env:TAILSCALE_IP"
+          
+          $testResult = Test-NetConnection -ComputerName $env:TAILSCALE_IP -Port 3389
+          if (-not $testResult.TcpTestSucceeded) {
+              Write-Error "Kết nối TCP tới cổng RDP 3389 thất bại"
+              exit 1
+          }
+          Write-Host "Kết nối TCP thành công!"
 
-      - name: ⏳ Chạy VPS theo thời gian đã chọn
-        shell: powershell
+      - name: Duy trì kết nối
         run: |
-          $time = ${{ github.event.inputs.duration }}
-          Write-Host "⏳ Running VPS for $time minutes..."
-          Start-Sleep -Seconds ($time * 60)
-
-      - name: 📢 Xuất thông tin VPS
-        shell: powershell
-        run: |
-          Write-Host "====================================="
-          Write-Host "🎉 VPS Windows 11 Pro đã sẵn sàng!"
-          Write-Host "Username : ducthenggaming"
-          Write-Host "Password : $env:PASS_RDP"
-          Write-Host "IP       : $(hostname)"
-          Write-Host "====================================="
+          Write-Host ""
+          Write-Host "╔══════════════════════════════════════════════════════════════════════════════╗"
+          Write-Host "║                                                                              ║"
+          Write-Host "║   ██████╗ ██████╗ ███████╗███╗   ███╗██╗██╗   ██╗███╗   ███╗                 ║"
+          Write-Host "║   ██╔══██╗██╔══██╗██╔════╝████╗ ████║██║██║   ██║████╗ ████║                 ║"
+          Write-Host "║   ██████╔╝██████╔╝█████╗  ██╔████╔██║██║██║   ██║██╔████╔██║                 ║"
+          Write-Host "║   ██╔═══╝ ██╔══██╗██╔══╝  ██║╚██╔╝██║██║██║   ██║██║╚██╔╝██║                 ║"
+          Write-Host "║   ██║     ██║  ██║███████╗██║ ╚═╝ ██║██║╚██████╔╝██║ ╚═╝ ██║                 ║"
+          Write-Host "║   ╚═╝     ╚═╝  ╚═╝╚══════╝╚═╝     ╚═╝╚═╝ ╚═════╝ ╚═╝     ╚═╝                 ║"
+          Write-Host "║                                                                              ║"
+          Write-Host "║                  ██████╗ ██████╗ ██████╗      ███████╗ █████╗ ██████╗       ║"
+          Write-Host "║                 ██╔════╝██╔═══██╗██╔══██╗     ██╔════╝██╔══██╗╚════██╗      ║"
+          Write-Host "║                 ██║     ██║   ██║██████╔╝     █████╗  ███████║  ▄███╔╝      ║"
+          Write-Host "║                 ██║     ██║   ██║██╔═══╝      ██╔══╝  ██╔══██║  ▀▀══╝       ║"
+          Write-Host "║                 ╚██████╗╚██████╔╝██║          ███████╗██║  ██║  ██╗         ║"
+          Write-Host "║                  ╚═════╝ ╚═════╝ ╚═╝          ╚══════╝╚═╝  ╚═╝  ╚═╝         ║"
+          Write-Host "║                                                                              ║"
+          Write-Host "╚══════════════════════════════════════════════════════════════════════════════╝"
+          Write-Host ""
+          Write-Host "=== THÔNG TIN TRUY CẬP RDP PREMIUM ==="
+          Write-Host "Địa chỉ: $env:TAILSCALE_IP"
+          Write-Host "$env:RDP_CREDS"
+          Write-Host "Thời gian tối đa: ${{ inputs.runtime_minutes }} phút"
+          Write-Host "Hình nền: Đã đặt ảnh cô gái với vòng hào quang và mắt băng"
+          Write-Host "=======================================`n"
+          
+          while ($true) {
+              Write-Host "[$(Get-Date)] RDP đang hoạt động - Workflow sẽ tự dừng sau ${{ inputs.runtime_minutes }} phút"
+              Start-Sleep -Seconds 300
+          }
